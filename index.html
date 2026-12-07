@@ -759,10 +759,11 @@ EO Dar Es,BENJAMIN YAO,0747268228,STAGIAIRE,10,0,7,0,12,0,9,0,8,0</pre>
   <!-- Instructions -->
   <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:var(--radius);padding:14px 16px;margin-bottom:16px;font-size:12px;color:#1e40af;line-height:1.8">
     <strong>💬 Exemples de commandes vocales :</strong><br>
-    • <em>"KOUADIO JOCELYNE LTE 12"</em> → Met LTE réalisé à 12<br>
-    • <em>"JEAN CLAUDE FO 3 LTE 2"</em> → Met FO=3 et LTE=2<br>
-    • <em>"GBANGBO pack simple 5"</em> → Met Pack Simple réalisé à 5<br>
-    • <em>"COULIBALY pack crédit 2 OBA 1"</em> → Met Pack à Crédit=2 et TIK TAK=1 (OBA = TIK TAK)
+    • <em>"SEKONGO une LTE"</em> → ajoute 1 LTE à SEKONGO<br>
+    • <em>"DOUEU KESSE 3 pack simple"</em> → ajoute 3 Pack Simple<br>
+    • <em>"DANIELLE un pack à crédit et 2 fibres"</em> → ajoute 1 Pack à Crédit et 2 FO<br>
+    • <em>"JACOB LTE 2 TIK TAK 1"</em> → ajoute 2 LTE et 1 TIK TAK<br>
+    Le nom dit à voix haute est prioritaire sur l'agent sélectionné. Vous validez toujours avant l'enregistrement.
   </div>
 
   <!-- Sélection agent -->
@@ -796,6 +797,14 @@ EO Dar Es,BENJAMIN YAO,0747268228,STAGIAIRE,10,0,7,0,12,0,9,0,8,0</pre>
       padding:10px 14px;font-size:14px;color:var(--text);
       font-style:italic;display:none;text-align:left;
     "></div>
+    <div style="display:flex;gap:8px;justify-content:center;margin-top:14px;flex-wrap:wrap">
+      <button type="button" id="vocalModeAdd" onclick="setVocalMode('add')" style="padding:8px 14px;border-radius:8px;border:2px solid var(--accent);background:#fff7ed;font-weight:700;font-size:12px;cursor:pointer">➕ Ajouter aux ventes</button>
+      <button type="button" id="vocalModeSet" onclick="setVocalMode('set')" style="padding:8px 14px;border-radius:8px;border:1px solid var(--border);background:#fff;font-size:12px;cursor:pointer">✏️ Remplacer le total</button>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <input type="text" id="vocalTextInput" placeholder="Ou écrivez : SEKONGO 1 LTE" style="flex:1;font-size:13px;padding:9px 12px;border:1px solid var(--border);border-radius:8px" onkeydown="if(event.key==='Enter')vocalFromText()">
+      <button type="button" class="btn-primary" onclick="vocalFromText()" style="font-size:12px">Analyser</button>
+    </div>
   </div>
 
   <!-- Résultat interprété -->
@@ -2100,28 +2109,39 @@ function startVoice() {
   transcript.style.display = 'block';
   transcript.textContent = '...';
 
+  var lastText = '', done = false;
   vocalRecognition.onresult = function(event) {
-    var text = '';
+    var text = '', final = false;
     for (var i=0; i<event.results.length; i++) {
       text += event.results[i][0].transcript;
+      if (event.results[i].isFinal) final = true;
     }
+    lastText = text.trim();
     transcript.textContent = '« ' + text + ' »';
-    if (event.results[0].isFinal) {
+    if (final && !done) {
+      done = true;
       stopVoice();
-      interpretVoice(text.trim());
+      interpretVoice(lastText);
     }
   };
 
   vocalRecognition.onerror = function(e) {
+    done = true;
     stopVoice();
-    if (e.error === 'no-speech') {
-      status.textContent = 'Aucune parole détectée. Réessayez.';
-    } else {
-      showToast('Erreur micro : ' + e.error, 'error');
-    }
+    var msg = {
+      'no-speech': 'Aucune parole détectée. Réessayez.',
+      'not-allowed': 'Micro refusé : autorisez le micro pour ce site dans le navigateur.',
+      'service-not-allowed': 'Micro refusé : autorisez le micro pour ce site dans le navigateur.',
+      'audio-capture': 'Aucun micro détecté sur cet appareil.',
+      'network': 'Pas de connexion internet : la reconnaissance vocale en a besoin.'
+    }[e.error] || ('Erreur micro : ' + e.error);
+    var st = document.getElementById('vocalStatus');
+    st.textContent = '⚠️ ' + msg; st.style.color = 'var(--red)';
   };
 
   vocalRecognition.onend = function() {
+    // Certains téléphones coupent l'écoute sans résultat « final » : on analyse quand même
+    if (!done && lastText) { done = true; stopVoice(); interpretVoice(lastText); return; }
     if (vocalActive) stopVoice();
   };
 
@@ -2142,81 +2162,137 @@ function stopVoice() {
 }
 
 // ── INTERPRÉTEUR VOCAL ─────────────────────────────────────────────────────────
-function interpretVoice(text) {
-  var lower = text.toLowerCase()
-    .replace(/fibre|fiber|fo|ftth/g,'FO')
-    .replace(/lte|l\.t\.e/g,'LTE')
-    .replace(/pack simple|pack s|packs|ps/g,'PS')
-    .replace(/pack cr[eé]dit|pack c|packc|pc/g,'PC')
-    .replace(/tik tak|tiktak|oba|tiktok|musique/g,'OBA')
-    .replace(/zéro/g,'0').replace(/un/g,'1').replace(/deux/g,'2')
-    .replace(/trois/g,'3').replace(/quatre/g,'4').replace(/cinq/g,'5')
-    .replace(/six/g,'6').replace(/sept/g,'7').replace(/huit/g,'8')
-    .replace(/neuf/g,'9').replace(/dix/g,'10').replace(/onze/g,'11')
-    .replace(/douze/g,'12').replace(/treize/g,'13').replace(/quatorze/g,'14')
-    .replace(/quinze/g,'15').replace(/seize/g,'16');
+var vocalMode = 'add'; // 'add' = ajoute aux ventes, 'set' = remplace le total
 
-  // Trouver l'agent dans le texte ou utiliser la sélection
-  var targetAgent = null;
-  if (vocalAgentId) {
-    targetAgent = agents.find(function(a){return a.id===vocalAgentId;});
-  }
+function setVocalMode(m) {
+  vocalMode = m;
+  var a = document.getElementById('vocalModeAdd'), s = document.getElementById('vocalModeSet');
+  if (!a || !s) return;
+  [[a, m==='add'], [s, m==='set']].forEach(function(p){
+    p[0].style.border = p[1] ? '2px solid var(--accent)' : '1px solid var(--border)';
+    p[0].style.background = p[1] ? '#fff7ed' : '#fff';
+    p[0].style.fontWeight = p[1] ? '700' : '400';
+  });
+}
 
-  // Chercher un nom d'agent dans le texte
-  if (!targetAgent) {
-    var bestMatch = null, bestScore = 0;
-    agents.forEach(function(a){
-      var nomParts = a.nom.toLowerCase().split(' ');
-      var score = 0;
-      nomParts.forEach(function(part){
-        if (part.length > 3 && lower.includes(part)) score++;
+function vocalFromText() {
+  var el = document.getElementById('vocalTextInput');
+  var t = (el && el.value || '').trim();
+  if (!t) return;
+  var tr = document.getElementById('vocalTranscript');
+  tr.style.display = 'block'; tr.textContent = '« ' + t + ' »';
+  interpretVoice(t);
+}
+
+function _vNorm(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[’'`\-]/g, ' ').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function _vLev(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 99;
+  var d = [];
+  for (var i = 0; i <= a.length; i++) { d[i] = [i]; }
+  for (var j = 0; j <= b.length; j++) { d[0][j] = j; }
+  for (i = 1; i <= a.length; i++) for (j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+
+var V_NUMS = {zero:0,un:1,une:1,deux:2,trois:3,quatre:4,cinq:5,six:6,sept:7,huit:8,neuf:9,dix:10,
+  onze:11,douze:12,treize:13,quatorze:14,quinze:15,seize:16,vingt:20};
+
+// Repère les produits dans le texte normalisé ; renvoie une liste de jetons
+function _vTokens(norm) {
+  var t = ' ' + norm + ' ';
+  // Ordre important : pack à crédit avant pack simple
+  t = t.replace(/ packs? (a |de |en )?credits? /g, ' #PC ')
+       .replace(/ packs? (a |de )?cr /g, ' #PC ')
+       .replace(/ pack c /g, ' #PC ')
+       .replace(/ packs? simples? /g, ' #PS ')
+       .replace(/ packs? (smartphones?|telephones?) /g, ' #PS ')
+       .replace(/ pack s /g, ' #PS ')
+       .replace(/ (fibres?|fiber|ftth|f o|fo) /g, ' #FO ')
+       .replace(/ (l t e|lte|lt|elle te|elte) /g, ' #LTE ')
+       .replace(/ (tik ?tak|tic ?tac|tiktok|oba) /g, ' #OBA ')
+       .replace(/ packs? /g, ' #PS ');
+  return t.trim().split(' ').filter(Boolean).map(function(w){
+    if (w.charAt(0) === '#') return {k: w.slice(1)};
+    if (/^\d+$/.test(w)) return {n: parseInt(w, 10)};
+    if (V_NUMS.hasOwnProperty(w)) return {n: V_NUMS[w], word: w};
+    return {w: w};
+  });
+}
+
+function _vFindAgent(tokens) {
+  var words = tokens.filter(function(t){ return t.w || t.word; }).map(function(t){ return t.w || t.word; });
+  var scored = agents.map(function(a){
+    var parts = _vNorm(a.nom).split(' ').filter(function(p){ return p.length >= 3; });
+    var score = 0;
+    parts.forEach(function(p){
+      var best = 0;
+      words.forEach(function(w){
+        if (w === p) best = Math.max(best, 3);
+        else if (w.length >= 4 && (p.indexOf(w) === 0 || w.indexOf(p) === 0)) best = Math.max(best, 2);
+        else if (p.length >= 5 && w.length >= 4 && _vLev(w, p) <= 1) best = Math.max(best, 2);
+        else if (p.length >= 7 && w.length >= 5 && _vLev(w, p) <= 2) best = Math.max(best, 1);
       });
-      if (score > bestScore) { bestScore = score; bestMatch = a; }
+      score += best;
     });
-    if (bestScore > 0) targetAgent = bestMatch;
-  }
+    return {a: a, s: score};
+  }).filter(function(x){ return x.s > 0; }).sort(function(x, y){ return y.s - x.s; });
+  if (!scored.length) return {agent: null};
+  if (scored.length > 1 && scored[1].s === scored[0].s)
+    return {agent: null, ambiguous: [scored[0].a, scored[1].a]};
+  return {agent: scored[0].a};
+}
 
+function interpretVoice(text) {
+  var st = document.getElementById('vocalStatus');
+  var tokens = _vTokens(_vNorm(text));
+
+  // 1) Agent : le nom prononcé est prioritaire, sinon l'agent sélectionné
+  var found = _vFindAgent(tokens);
+  var targetAgent = found.agent;
+  if (!targetAgent && !found.ambiguous && vocalAgentId)
+    targetAgent = agents.find(function(a){ return a.id === vocalAgentId; });
   if (!targetAgent) {
-    document.getElementById('vocalStatus').textContent = '⚠️ Agent non identifié. Sélectionnez un agent ou mentionnez son nom.';
-    document.getElementById('vocalStatus').style.color = 'var(--yellow)';
+    st.textContent = found.ambiguous
+      ? '⚠️ Plusieurs agents possibles (' + found.ambiguous[0].nom + ', ' + found.ambiguous[1].nom + '). Dites le nom complet ou sélectionnez l\'agent.'
+      : '⚠️ Agent non identifié. Dites son nom ou sélectionnez-le dans la liste.';
+    st.style.color = 'var(--yellow)';
     return;
   }
 
-  // Extraire les valeurs : mot-clé suivi d'un nombre
-  var changes = {};
-  var patterns = [
-    { keys: ['FO'], field: 'reaFO' },
-    { keys: ['LTE'], field: 'reaLTE' },
-    { keys: ['PS'], field: 'reaPS' },
-    { keys: ['PC'], field: 'reaPC' },
-    { keys: ['OBA'], field: 'reaOBA' }
-  ];
-
-  patterns.forEach(function(p){
-    p.keys.forEach(function(k){
-      var re = new RegExp(k + '\s*(\d+)', 'i');
-      var m = lower.match(re);
-      if (m) changes[p.field] = parseInt(m[1]);
-    });
+  // 2) Quantités : « 2 LTE » ou « LTE 2 » ; produit sans nombre = 1
+  var keys = [], nums = [];
+  tokens.forEach(function(t, i){ if (t.k) keys.push(i); if (t.n !== undefined) nums.push(i); });
+  if (!keys.length) {
+    st.textContent = '⚠️ Aucun produit compris. Ex : « SEKONGO 1 LTE » (FO, LTE, pack simple, pack à crédit, TIK TAK)';
+    st.style.color = 'var(--yellow)';
+    return;
+  }
+  var numFirst = nums.length && nums[0] < keys[0];
+  var used = {}, deltas = {};
+  keys.forEach(function(ki, idx){
+    var q = null;
+    if (numFirst) {
+      var lo = idx > 0 ? keys[idx-1] : -1;
+      for (var i = ki - 1; i > lo; i--) if (tokens[i].n !== undefined && !used[i]) { q = tokens[i].n; used[i] = 1; break; }
+    } else {
+      var hi = idx < keys.length - 1 ? keys[idx+1] : tokens.length;
+      for (var j = ki + 1; j < hi; j++) if (tokens[j].n !== undefined && !used[j]) { q = tokens[j].n; used[j] = 1; break; }
+    }
+    if (q === null) q = 1;
+    var f = 'rea' + tokens[ki].k;
+    deltas[f] = (deltas[f] || 0) + q;
   });
 
-  // Cas : chiffre seul après nom agent → LTE par défaut si 1 seul chiffre
-  if (Object.keys(changes).length === 0) {
-    var nums = lower.match(/\d+/g);
-    if (nums && nums.length === 1) {
-      changes['reaLTE'] = parseInt(nums[0]);
-    } else if (nums && nums.length >= 2) {
-      // Deux chiffres : FO puis LTE
-      changes['reaFO'] = parseInt(nums[0]);
-      changes['reaLTE'] = parseInt(nums[1]);
-    }
-  }
-
-  if (Object.keys(changes).length === 0) {
-    document.getElementById('vocalStatus').textContent = '⚠️ Aucune valeur détectée. Ex: "KOUADIO LTE 12"';
-    document.getElementById('vocalStatus').style.color = 'var(--yellow)';
-    return;
-  }
+  // 3) Ajout ou remplacement
+  var changes = {};
+  Object.keys(deltas).forEach(function(f){
+    changes[f] = vocalMode === 'add' ? (targetAgent[f] || 0) + deltas[f] : deltas[f];
+  });
 
   vocalPendingChanges = { agent: targetAgent, changes: changes };
   showVocalResult(targetAgent, changes);
@@ -2229,7 +2305,8 @@ function showVocalResult(agent, changes) {
   var changesDiv = document.getElementById('vocalChanges');
   res.style.display = 'block';
 
-  var html = '<div style="font-size:12px;color:var(--muted);margin-bottom:8px">Agent : <strong style="color:var(--text)">'+agent.nom+'</strong> · '+agent.franchise+'</div>';
+  var html = '<div style="font-size:12px;color:var(--muted);margin-bottom:8px">Agent : <strong style="color:var(--text)">'+agent.nom+'</strong> · '+agent.franchise
+    + ' · <strong>' + (vocalMode === 'add' ? '➕ Ajout aux ventes' : '✏️ Remplacement du total') + '</strong></div>';
   html += '<div style="display:flex;flex-wrap:wrap;gap:8px">';
   Object.keys(changes).forEach(function(field){
     var old = agent[field] || 0;
