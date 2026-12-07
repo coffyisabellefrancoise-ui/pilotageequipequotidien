@@ -821,6 +821,9 @@ EO Dar Es,BENJAMIN YAO,0747268228,STAGIAIRE,10,0,7,0,12,0,9,0,8,0</pre>
   <div style="background:#fff;border:1px solid var(--border);border-radius:var(--radius);padding:18px;box-shadow:var(--shadow)">
     <div style="font-size:13px;font-weight:700;margin-bottom:10px;color:var(--text)">📋 Historique des saisies vocales</div>
     <div id="vocalHistory" style="font-size:12px;color:var(--muted)">Aucune saisie pour le moment.</div>
+    <div style="font-size:13px;font-weight:700;margin:16px 0 8px;color:var(--text)">🧠 Noms appris par l'application</div>
+    <div style="font-size:11px;color:var(--muted);margin-bottom:8px">Quand un nom mal compris est corrigé (en choisissant l'agent dans la liste), l'application le retient pour la prochaine fois, sur tous les téléphones.</div>
+    <div id="vocalAliasList" style="font-size:12px;color:var(--muted)">Aucun nom appris pour le moment.</div>
   </div>
 </div>
 
@@ -2031,6 +2034,7 @@ var vocalActive = false;
 var vocalPendingChanges = null;
 var vocalAgentId = null;
 var vocalHistoryLog = [];
+try { vocalHistoryLog = JSON.parse(localStorage.getItem('vocal_history') || '[]') || []; } catch(e) { vocalHistoryLog = []; }
 
 function initVocalSection() {
   // Remplir la liste déroulante des agents
@@ -2047,10 +2051,14 @@ function initVocalSection() {
     sel.appendChild(opt);
   });
   if (vocalAgentId) vocalSelectAgent(vocalAgentId);
+  renderVocalHistory();
+  renderVocalAliases();
 }
 
 function vocalSelectAgent(id) {
   vocalAgentId = id;
+  // Si la dernière phrase n'avait pas trouvé l'agent, on la réanalyse avec l'agent choisi
+  if (id && vocalLastText && !vocalPendingChanges) setTimeout(function(){ _interpretOne(vocalLastText); }, 0);
   var badge = document.getElementById('vocalAgentBadge');
   var statsDiv = document.getElementById('vocalAgentStats');
   var grid = document.getElementById('vocalStatGrid');
@@ -2254,8 +2262,69 @@ function _vTokens(norm) {
   });
 }
 
+// ── Noms appris (mot entendu → agent), partagés via Firebase ──────────────
+var vocalAliases = {};
+try { vocalAliases = JSON.parse(localStorage.getItem('vocal_alias') || '{}') || {}; } catch(e) { vocalAliases = {}; }
+var vocalLastText = '';
+
+function _vAliasRef() {
+  try { return (window.firebase && firebase.apps && firebase.apps.length) ? firebase.database().ref('vocalAliases') : null; }
+  catch(e) { return null; }
+}
+function _vSaveAliases() {
+  try { localStorage.setItem('vocal_alias', JSON.stringify(vocalAliases)); } catch(e) {}
+  var r = _vAliasRef(); if (r) r.set(vocalAliases).catch(function(){});
+  renderVocalAliases();
+}
+(function _vListenAliases() {
+  var tries = 0;
+  var t = setInterval(function(){
+    var r = _vAliasRef();
+    if (r) {
+      clearInterval(t);
+      r.on('value', function(s){
+        var v = s.val();
+        if (v && typeof v === 'object') {
+          vocalAliases = v;
+          try { localStorage.setItem('vocal_alias', JSON.stringify(v)); } catch(e) {}
+          renderVocalAliases();
+        }
+      });
+    } else if (++tries > 30) clearInterval(t);
+  }, 1000);
+})();
+
+function renderVocalAliases() {
+  var el = document.getElementById('vocalAliasList'); if (!el) return;
+  var keys = Object.keys(vocalAliases || {});
+  if (!keys.length) { el.innerHTML = 'Aucun nom appris pour le moment.'; return; }
+  el.innerHTML = keys.sort().map(function(w){
+    var a = agents.find(function(x){ return x.id === vocalAliases[w]; });
+    return '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--border)">'
+      + '<span>« ' + w + ' » → <strong style="color:var(--text)">' + (a ? a.nom : '(agent supprimé)') + '</strong></span>'
+      + (isAdmin ? '<button onclick="forgetVocalAlias(\'' + w + '\')" style="font-size:11px;border:1px solid var(--border);background:#fff;border-radius:6px;padding:2px 8px;cursor:pointer">Oublier</button>' : '')
+      + '</div>';
+  }).join('');
+}
+function forgetVocalAlias(w) { delete vocalAliases[w]; _vSaveAliases(); }
+
+// Mots exacts des noms de tous les agents (on n'apprend jamais un vrai nom à un autre agent)
+function _vAllNameParts() {
+  var s = {};
+  agents.forEach(function(a){ _vNorm(a.nom).split(' ').forEach(function(p){ s[p] = 1; }); });
+  return s;
+}
+
 function _vFindAgent(tokens) {
   var words = tokens.filter(function(t){ return t.w || t.word; }).map(function(t){ return t.w || t.word; });
+  // Noms appris : mot ou suite de 2 mots déjà associés à un agent
+  var aliasHits = {};
+  words.forEach(function(w, i){
+    [w, i < words.length - 1 ? w + ' ' + words[i+1] : null].forEach(function(k){
+      if (k && vocalAliases[k] && agents.some(function(a){ return a.id === vocalAliases[k]; }))
+        aliasHits[vocalAliases[k]] = (aliasHits[vocalAliases[k]] || 0) + 3;
+    });
+  });
   var scored = agents.map(function(a){
     var parts = _vNorm(a.nom).split(' ').filter(function(p){ return p.length >= 3; });
     var score = 0;
@@ -2271,6 +2340,7 @@ function _vFindAgent(tokens) {
       });
       score += best;
     });
+    score += aliasHits[a.id] || 0;
     return {a: a, s: score};
   }).filter(function(x){ return x.s > 0; }).sort(function(x, y){ return y.s - x.s; });
   if (!scored.length) return {agent: null};
@@ -2298,10 +2368,13 @@ function interpretVoice(input) {
 function _interpretOne(text) {
   var st = document.getElementById('vocalStatus');
   var tokens = _vTokens(_vNorm(text));
+  vocalLastText = text;
 
   // 1) Agent : le nom prononcé est prioritaire, sinon l'agent sélectionné
   var found = _vFindAgent(tokens);
   var targetAgent = found.agent;
+  if (!targetAgent && found.ambiguous && vocalAgentId && found.ambiguous.some(function(a){ return a.id === vocalAgentId; }))
+    targetAgent = agents.find(function(a){ return a.id === vocalAgentId; });
   if (!targetAgent && !found.ambiguous && vocalAgentId)
     targetAgent = agents.find(function(a){ return a.id === vocalAgentId; });
   if (!targetAgent) {
@@ -2342,7 +2415,18 @@ function _interpretOne(text) {
     changes[f] = vocalMode === 'add' ? (targetAgent[f] || 0) + deltas[f] : deltas[f];
   });
 
-  vocalPendingChanges = { agent: targetAgent, changes: changes };
+  // 4) Mots du nom à retenir : ceux dits avant le 1er chiffre/produit, qui ne sont pas déjà un vrai nom
+  var firstData = Math.min.apply(null, keys.concat(nums));
+  var exact = _vAllNameParts(), learn = [];
+  var nameWords = tokens.slice(0, firstData).filter(function(t){ return t.w; }).map(function(t){ return t.w; });
+  var ownParts = _vNorm(targetAgent.nom).split(' ');
+  var allExact = nameWords.length && nameWords.every(function(w){ return ownParts.indexOf(w) >= 0; });
+  if (!allExact && nameWords.length && nameWords.length <= 3) {
+    nameWords.forEach(function(w){ if (w.length >= 3 && !exact[w]) learn.push(w); });
+    if (nameWords.length >= 2) { var pair = nameWords.slice(0, 2).join(' '); if (!exact[nameWords[0]] || !exact[nameWords[1]]) learn.push(pair); }
+  }
+
+  vocalPendingChanges = { agent: targetAgent, changes: changes, learn: learn };
   showVocalResult(targetAgent, changes);
 }
 
@@ -2390,7 +2474,16 @@ async function applyVocalChanges() {
     return FIELD_LABELS[f] + '=' + changes[f];
   }).join(', ');
   vocalHistoryLog.unshift(logEntry);
+  try { localStorage.setItem('vocal_history', JSON.stringify(vocalHistoryLog.slice(0, 30))); } catch(e) {}
   renderVocalHistory();
+
+  // Retenir les noms mal compris pour la prochaine fois
+  var learned = (vocalPendingChanges.learn || []).filter(function(w){ return vocalAliases[w] !== agent.id; });
+  if (learned.length) {
+    learned.forEach(function(w){ vocalAliases[w] = agent.id; });
+    _vSaveAliases();
+    showToast('🧠 Nom retenu : « ' + learned[0] + ' » = ' + agent.nom, 'success');
+  }
 
   await saveData();
   renderAll();
@@ -2401,6 +2494,7 @@ async function applyVocalChanges() {
 
 function cancelVocalChanges() {
   vocalPendingChanges = null;
+  vocalLastText = '';
   document.getElementById('vocalResult').style.display = 'none';
   document.getElementById('vocalTranscript').style.display = 'none';
   document.getElementById('vocalStatus').textContent = 'Appuyez pour parler';
