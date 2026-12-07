@@ -2094,6 +2094,7 @@ function startVoice() {
   vocalRecognition.lang = 'fr-FR';
   vocalRecognition.continuous = false;
   vocalRecognition.interimResults = true;
+  vocalRecognition.maxAlternatives = 5;
   vocalActive = true;
 
   var btn = document.getElementById('vocalBtn');
@@ -2109,19 +2110,30 @@ function startVoice() {
   transcript.style.display = 'block';
   transcript.textContent = '...';
 
-  var lastText = '', done = false;
+  var lastText = '', lastCands = [], done = false;
   vocalRecognition.onresult = function(event) {
     var text = '', final = false;
     for (var i=0; i<event.results.length; i++) {
       text += event.results[i][0].transcript;
       if (event.results[i].isFinal) final = true;
     }
+    // Plusieurs interprétations possibles du micro : on les garde toutes
+    lastCands = [];
+    for (var k = 0; k < 5; k++) {
+      var c = '';
+      for (var r = 0; r < event.results.length; r++) {
+        var res = event.results[r];
+        c += (res[Math.min(k, res.length - 1)] || res[0]).transcript + ' ';
+      }
+      c = c.trim();
+      if (c && lastCands.indexOf(c) < 0) lastCands.push(c);
+    }
     lastText = text.trim();
     transcript.textContent = '« ' + text + ' »';
     if (final && !done) {
       done = true;
       stopVoice();
-      interpretVoice(lastText);
+      interpretVoice(lastCands.length ? lastCands : lastText);
     }
   };
 
@@ -2141,7 +2153,7 @@ function startVoice() {
 
   vocalRecognition.onend = function() {
     // Certains téléphones coupent l'écoute sans résultat « final » : on analyse quand même
-    if (!done && lastText) { done = true; stopVoice(); interpretVoice(lastText); return; }
+    if (!done && lastText) { done = true; stopVoice(); interpretVoice(lastCands.length ? lastCands : lastText); return; }
     if (vocalActive) stopVoice();
   };
 
@@ -2189,6 +2201,20 @@ function _vNorm(s) {
     .replace(/[’'`\-]/g, ' ').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+// Mots sans importance retirés avant l'analyse
+var V_FILLERS = {madame:1,monsieur:1,mme:1,mr:1,mlle:1,mademoiselle:1,et:1,pour:1,ajoute:1,ajouter:1,
+  mets:1,met:1,mettre:1,plus:1,le:1,la:1,les:1,de:1,du:1,des:1,a:1,au:1,aux:1,avec:1,vente:1,ventes:1,
+  il:1,elle:1,a:1,fait:1,vendu:1,agent:1,donne:1};
+
+// Clé phonétique simple (français) pour rapprocher les noms mal transcrits
+function _vPhon(w) {
+  return String(w || '')
+    .replace(/ph/g, 'f').replace(/qu/g, 'k').replace(/c([aou])/g, 'k$1').replace(/ck/g, 'k')
+    .replace(/gu([ei])/g, 'g$1').replace(/y/g, 'i').replace(/h/g, '').replace(/w/g, 'ou')
+    .replace(/(eau|au)/g, 'o').replace(/ai|ei/g, 'e').replace(/z/g, 's').replace(/x/g, 'ks')
+    .replace(/(.)\1+/g, '$1').replace(/[estdx]$/, '');
+}
+
 function _vLev(a, b) {
   if (Math.abs(a.length - b.length) > 2) return 99;
   var d = [];
@@ -2206,17 +2232,21 @@ var V_NUMS = {zero:0,un:1,une:1,deux:2,trois:3,quatre:4,cinq:5,six:6,sept:7,huit
 function _vTokens(norm) {
   var t = ' ' + norm + ' ';
   // Ordre important : pack à crédit avant pack simple
-  t = t.replace(/ packs? (a |de |en )?credits? /g, ' #PC ')
-       .replace(/ packs? (a |de )?cr /g, ' #PC ')
+  var PK = '(packs?|pak|paks|pac|pacs|paquets?|pacques?|pa|pas|bac|back|bag|pack a)';
+  t = t.replace(new RegExp(' ' + PK + ' (a |de |en |ca |k |cas )?(credits?|credi|kredi|kredit|credite) ', 'g'), ' #PC ')
+       .replace(/ (a |de )?credits? /g, ' #PC ')
+       .replace(new RegExp(' ' + PK + ' (a |de )?cr ', 'g'), ' #PC ')
        .replace(/ pack c /g, ' #PC ')
-       .replace(/ packs? simples? /g, ' #PS ')
-       .replace(/ packs? (smartphones?|telephones?) /g, ' #PS ')
+       .replace(new RegExp(' ' + PK + ' (simples?|sample|sangle|samples?|cymbale|simplet) ', 'g'), ' #PS ')
+       .replace(new RegExp(' ' + PK + ' (smartphones?|telephones?) ', 'g'), ' #PS ')
+       .replace(/ (simples?) /g, ' #PS ')
        .replace(/ pack s /g, ' #PS ')
-       .replace(/ (fibres?|fiber|ftth|f o|fo) /g, ' #FO ')
-       .replace(/ (l t e|lte|lt|elle te|elte) /g, ' #LTE ')
-       .replace(/ (tik ?tak|tic ?tac|tiktok|oba) /g, ' #OBA ')
+       .replace(/ (fibres?|fibre optique|fiber|fibra|fifres?|livres?|ftth|f o|fo|fau|faux) /g, ' #FO ')
+       .replace(/ (l t e|lte|lt|elle te|elle t|elle tes|elte|lete|l ete|lt e|el te|helte|lt2|eltee) /g, ' #LTE ')
+       .replace(/ (4 g|4g|box 4g) /g, ' #LTE ')
+       .replace(/ (tik ?tak|tic ?tac|tik ?tok|tic ?toc|tiktok|oba|obama) /g, ' #OBA ')
        .replace(/ packs? /g, ' #PS ');
-  return t.trim().split(' ').filter(Boolean).map(function(w){
+  return t.trim().split(' ').filter(function(w){ return w && !V_FILLERS[w]; }).map(function(w){
     if (w.charAt(0) === '#') return {k: w.slice(1)};
     if (/^\d+$/.test(w)) return {n: parseInt(w, 10)};
     if (V_NUMS.hasOwnProperty(w)) return {n: V_NUMS[w], word: w};
@@ -2234,6 +2264,8 @@ function _vFindAgent(tokens) {
       words.forEach(function(w){
         if (w === p) best = Math.max(best, 3);
         else if (w.length >= 4 && (p.indexOf(w) === 0 || w.indexOf(p) === 0)) best = Math.max(best, 2);
+        else if (w.length >= 3 && _vPhon(w) === _vPhon(p)) best = Math.max(best, 2);
+        else if (p.length >= 5 && w.length >= 4 && _vLev(_vPhon(w), _vPhon(p)) <= 1) best = Math.max(best, 2);
         else if (p.length >= 5 && w.length >= 4 && _vLev(w, p) <= 1) best = Math.max(best, 2);
         else if (p.length >= 7 && w.length >= 5 && _vLev(w, p) <= 2) best = Math.max(best, 1);
       });
@@ -2247,7 +2279,23 @@ function _vFindAgent(tokens) {
   return {agent: scored[0].a};
 }
 
-function interpretVoice(text) {
+function interpretVoice(input) {
+  var list = Array.isArray(input) ? input : [input];
+  var box = document.getElementById('vocalTextInput');
+  if (box && Array.isArray(input)) box.value = list[0]; // corrigeable à la main puis « Analyser »
+  // Essaie chaque interprétation du micro et garde la première qui donne agent + produit
+  for (var c = 0; c < list.length; c++) {
+    var t = _vTokens(_vNorm(list[c]));
+    var f = _vFindAgent(t);
+    if ((f.agent || vocalAgentId) && t.some(function(x){ return x.k; })) {
+      if (c > 0) { var tr = document.getElementById('vocalTranscript'); if (tr) tr.textContent = '« ' + list[c] + ' »'; }
+      return _interpretOne(list[c]);
+    }
+  }
+  return _interpretOne(list[0]);
+}
+
+function _interpretOne(text) {
   var st = document.getElementById('vocalStatus');
   var tokens = _vTokens(_vNorm(text));
 
